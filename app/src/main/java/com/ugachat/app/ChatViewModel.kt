@@ -29,7 +29,8 @@ data class ChatMessage(
     val text: String,
     val senderId: String,
     val timestamp: Long,
-    val fromMe: Boolean
+    val fromMe: Boolean,
+    val isRead: Boolean
 ) {
     val time: String
         get() = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
@@ -138,14 +139,30 @@ class ChatViewModel : ViewModel() {
                     val text = message.child("text").getValue(String::class.java) ?: return@mapNotNull null
                     val senderId = message.child("senderId").getValue(String::class.java) ?: return@mapNotNull null
                     val timestamp = message.child("timestamp").getValue(Long::class.java) ?: 0L
+                    val isRead = message.child("read").getValue(Boolean::class.java) ?: false
                     ChatMessage(
                         id = message.key ?: return@mapNotNull null,
                         text = text,
                         senderId = senderId,
                         timestamp = timestamp,
-                        fromMe = senderId == userId
+                        fromMe = senderId == userId,
+                        isRead = isRead
                     )
                 }.sortedBy(ChatMessage::timestamp)
+                if (userId != null) {
+                    snapshot.children.forEach { message ->
+                        val senderId = message.child("senderId").getValue(String::class.java)
+                        val read = message.child("read").getValue(Boolean::class.java) ?: false
+                        if (senderId != null && senderId != userId && !read) {
+                            message.key?.let { messageId ->
+                                messagesReference.child(messageId).child("read").setValue(true)
+                                    .addOnFailureListener { error ->
+                                        _messageError.value = error.localizedMessage ?: "Unable to mark message as read."
+                                    }
+                            }
+                        }
+                    }
+                }
                 _messages.value = _messages.value + (chatId to chatMessages)
                 chatMessages.lastOrNull()?.let { latestMessage ->
                     _chats.value = _chats.value
@@ -196,7 +213,8 @@ class ChatViewModel : ViewModel() {
                 mapOf(
                     "text" to trimmed,
                     "senderId" to userId,
-                    "timestamp" to ServerValue.TIMESTAMP
+                    "timestamp" to ServerValue.TIMESTAMP,
+                    "read" to false
                 )
             )
             .addOnFailureListener { error ->
