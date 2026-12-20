@@ -17,6 +17,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,11 +31,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun AuthScreen(onAuthenticated: (String) -> Unit) {
+fun AuthScreen(viewModel: ChatViewModel, onAuthenticated: () -> Unit) {
     var isRegistering by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    val authError by viewModel.authError.collectAsState()
+    val isLoading by viewModel.isAuthenticating.collectAsState()
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -82,23 +85,37 @@ fun AuthScreen(onAuthenticated: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
-            Text("Demo mode: use any email and a password of 6+ characters.", style = MaterialTheme.typography.bodySmall)
+            authError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+            }
             Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
-                    val displayName = name.trim().ifBlank {
-                        email.substringBefore("@").replaceFirstChar { it.titlecase() }
+                    val onSuccess = { onAuthenticated() }
+                    if (isRegistering) {
+                        viewModel.createAccount(name.trim(), email.trim(), password, onSuccess)
+                    } else {
+                        viewModel.signIn(email.trim(), password, onSuccess)
                     }
-                    onAuthenticated(displayName)
                 },
-                enabled = email.contains("@") && password.length >= 6 && (!isRegistering || name.isNotBlank()),
+                enabled = !isLoading && email.contains("@") && password.length >= 6 && (!isRegistering || name.isNotBlank()),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text(if (isRegistering) "Create account" else "Log in")
+                Text(
+                    when {
+                        isLoading -> "Please wait..."
+                        isRegistering -> "Create account"
+                        else -> "Log in"
+                    }
+                )
             }
             Spacer(Modifier.height(8.dp))
-            TextButton(onClick = { isRegistering = !isRegistering }) {
+            TextButton(enabled = !isLoading, onClick = {
+                isRegistering = !isRegistering
+                viewModel.clearAuthError()
+            }) {
                 Text(if (isRegistering) "Already have an account? Log in" else "New to Uga Chat? Create account")
             }
         }

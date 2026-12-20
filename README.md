@@ -1,6 +1,6 @@
 # Uga Chat
 
-A WhatsApp-style demo chat app for Android, built with Kotlin and Jetpack Compose Material 3. It includes email/password login and registration screens, a conversation list, one-to-one message screens, and a user profile. The demo uses in-memory sample conversations and messages, so it works immediately without a backend and can later be connected to Firebase.
+A WhatsApp-style chat app for Android, built with Kotlin and Jetpack Compose Material 3. It includes Firebase email/password authentication, a conversation list, one-to-one message screens, and a user profile. Messages are stored in Firebase Realtime Database and update live on connected devices; the conversation list remains a set of sample chats.
 
 ## Build
 
@@ -12,4 +12,4 @@ gradle assembleDebug --no-daemon
 
 The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The Android build workflow runs this command for pushes to `main`, pull requests targeting `main`, and manual dispatch, then uploads the APK as an artifact.
 
-Login is demo-only: enter an email containing `@` and a password with at least six characters. Registration also requires a display name.
+The app requires the Firebase project configuration in `app/google-services.json`, with Email/Password enabled in Firebase Authentication and Realtime Database provisioned. Configure database security rules to restrict reads and writes to authenticated users and the intended chat participants.
