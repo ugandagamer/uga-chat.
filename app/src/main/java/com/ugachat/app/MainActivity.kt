@@ -6,8 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -25,14 +24,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             UgaChatTheme {
-                UgaChatApp()
+                UgaChatApp(initialChatId = intent.getStringExtra("chatId"))
             }
         }
     }
 }
 
 @Composable
-private fun UgaChatApp(chatViewModel: ChatViewModel = viewModel()) {
+private fun UgaChatApp(chatViewModel: ChatViewModel = viewModel(), initialChatId: String? = null) {
     val navController = rememberNavController()
     val startDestination = remember(chatViewModel) {
         if (chatViewModel.isAuthenticated.value) "chats" else "auth"
@@ -76,6 +75,12 @@ private fun UgaChatApp(chatViewModel: ChatViewModel = viewModel()) {
                     }
                 }
             )
+        }
+    }
+
+    LaunchedEffect(initialChatId) {
+        if (initialChatId != null && chatViewModel.isAuthenticated.value) {
+            navController.navigate("chat/$initialChatId")
         }
     }
 }

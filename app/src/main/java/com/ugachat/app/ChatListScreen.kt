@@ -1,5 +1,10 @@
 package com.ugachat.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,22 +14,30 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,10 +50,30 @@ fun ChatListScreen(
     onStartChat: (String) -> Unit
 ) {
     val chats by viewModel.chats.collectAsState()
+    val contacts by viewModel.contacts.collectAsState()
+    val loadingContacts by viewModel.isLoadingContacts.collectAsState()
+    val contactError by viewModel.contactError.collectAsState()
+    val notificationError by viewModel.notificationError.collectAsState()
+    var showContactPicker by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {}
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = { onStartChat(viewModel.startNewChat()) }) {
+            FloatingActionButton(onClick = {
+                showContactPicker = true
+                viewModel.loadContacts()
+            }) {
                 Text("+", style = MaterialTheme.typography.headlineSmall)
             }
         }
@@ -55,6 +88,14 @@ fun ChatListScreen(
                 TextButton(onClick = onOpenProfile) {
                     Text("Profile", color = MaterialTheme.colorScheme.onPrimary)
                 }
+            }
+            notificationError?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
             }
             if (chats.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -102,5 +143,55 @@ fun ChatListScreen(
                 }
             }
         }
+    }
+
+    if (showContactPicker) {
+        AlertDialog(
+            onDismissRequest = { showContactPicker = false },
+            title = { Text("Start a chat") },
+            text = {
+                Column {
+                    contactError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    when {
+                        loadingContacts -> CircularProgressIndicator(modifier = Modifier.padding(16.dp))
+                        contacts.isEmpty() -> Text("No other registered users yet.")
+                        else -> LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                            items(contacts, key = { it.id }) { contact ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.startNewChat(contact) { chatId ->
+                                                showContactPicker = false
+                                                onStartChat(chatId)
+                                            }
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(40.dp).clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.secondary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(contact.displayName.take(1).uppercase())
+                                    }
+                                    Text(
+                                        contact.displayName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.padding(start = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showContactPicker = false }) { Text("Close") }
+            }
+        )
     }
 }
