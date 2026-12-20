@@ -1,6 +1,13 @@
 package com.ugachat.app
 
 import androidx.lifecycle.ViewModel
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ServerValue
+import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,13 +27,38 @@ data class ChatPreview(
 data class ChatMessage(
     val id: String,
     val text: String,
-    val time: String,
+    val senderId: String,
+    val timestamp: Long,
     val fromMe: Boolean
-)
+) {
+    val time: String
+        get() = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
+}
 
 class ChatViewModel : ViewModel() {
-    private val _currentUser = MutableStateFlow("Guest")
+    private val auth = FirebaseAuth.getInstance()
+    private val database = FirebaseDatabase.getInstance().reference
+
+    private val _currentUser = MutableStateFlow(auth.currentUser?.let(::displayName).orEmpty())
     val currentUser: StateFlow<String> = _currentUser.asStateFlow()
+    private val _isAuthenticated = MutableStateFlow(auth.currentUser != null)
+    val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+    private val _isAuthenticating = MutableStateFlow(false)
+    val isAuthenticating: StateFlow<Boolean> = _isAuthenticating.asStateFlow()
+    private val _messageError = MutableStateFlow<String?>(null)
+    val messageError: StateFlow<String?> = _messageError.asStateFlow()
+
+    private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val user = firebaseAuth.currentUser
+        _isAuthenticated.value = user != null
+        _currentUser.value = user?.let(::displayName).orEmpty()
+    }
+
+    init {
+        auth.addAuthStateListener(authStateListener)
+    }
 
     private val _chats = MutableStateFlow(
         listOf(
@@ -37,53 +69,148 @@ class ChatViewModel : ViewModel() {
     )
     val chats: StateFlow<List<ChatPreview>> = _chats.asStateFlow()
 
-    private val _messages = MutableStateFlow(
-        mapOf(
-            "amina" to listOf(
-                ChatMessage("a1", "Hi! How is your morning going?", "09:35", false),
-                ChatMessage("a2", "Pretty well, thank you. How about yours?", "09:37", true),
-                ChatMessage("a3", "Great! Are we still meeting this afternoon?", "09:42", false)
-            ),
-            "david" to listOf(
-                ChatMessage("d1", "I sent you the photos from the trip.", "18:20", false),
-                ChatMessage("d2", "Thanks for the photos!", "18:24", true)
-            ),
-            "family" to listOf(
-                ChatMessage("f1", "Good morning, everyone!", "08:10", false),
-                ChatMessage("f2", "Mum: Have a lovely day everyone", "08:15", false)
-            )
-        )
-    )
+    private val _messages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
     val messages: StateFlow<Map<String, List<ChatMessage>>> = _messages.asStateFlow()
 
-    fun signIn(name: String) {
-        _currentUser.value = name.ifBlank { "Guest" }
+    private val messageListeners = mutableMapOf<String, ValueEventListener>()
+
+    fun signIn(email: String, password: String, onSuccess: () -> Unit) {
+        _authError.value = null
+        _isAuthenticating.value = true
+        auth.signInWithEmailAndPassword(email, password)
+            .addOnCompleteListener { task ->
+                _isAuthenticating.value = false
+                if (task.isSuccessful) {
+                    onSuccess()
+                } else {
+                    _authError.value = task.exception?.localizedMessage ?: "Unable to log in."
+                }
+            }
+    }
+
+    fun createAccount(name: String, email: String, password: String, onSuccess: () -> Unit) {
+        _authError.value = null
+        _isAuthenticating.value = true
+        auth.createUserWithEmailAndPassword(email, password)
+            .addOnCompleteListener { task ->
+                if (!task.isSuccessful) {
+                    _isAuthenticating.value = false
+                    _authError.value = task.exception?.localizedMessage ?: "Unable to create account."
+                    return@addOnCompleteListener
+                }
+
+                val profile = UserProfileChangeRequest.Builder()
+                    .setDisplayName(name)
+                    .build()
+                task.result.user?.updateProfile(profile)
+                    ?.addOnCompleteListener { profileTask ->
+                        _isAuthenticating.value = false
+                        _currentUser.value = name
+                        if (!profileTask.isSuccessful) {
+                            _authError.value = profileTask.exception?.localizedMessage
+                                ?: "Account created, but the profile name could not be saved."
+                        }
+                        onSuccess()
+                    } ?: run {
+                    _isAuthenticating.value = false
+                    _authError.value = "Account created, but the user profile is unavailable."
+                    onSuccess()
+                }
+            }
+    }
+
+    fun clearAuthError() {
+        _authError.value = null
     }
 
     fun logout() {
-        _currentUser.value = "Guest"
+        auth.signOut()
+    }
+
+    fun listenToMessages(chatId: String) {
+        if (messageListeners.containsKey(chatId)) return
+
+        val messagesReference = database.child("chats").child(chatId).child("messages")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val userId = auth.currentUser?.uid
+                val chatMessages = snapshot.children.mapNotNull { message ->
+                    val text = message.child("text").getValue(String::class.java) ?: return@mapNotNull null
+                    val senderId = message.child("senderId").getValue(String::class.java) ?: return@mapNotNull null
+                    val timestamp = message.child("timestamp").getValue(Long::class.java) ?: 0L
+                    ChatMessage(
+                        id = message.key ?: return@mapNotNull null,
+                        text = text,
+                        senderId = senderId,
+                        timestamp = timestamp,
+                        fromMe = senderId == userId
+                    )
+                }.sortedBy(ChatMessage::timestamp)
+                _messages.value = _messages.value + (chatId to chatMessages)
+                chatMessages.lastOrNull()?.let { latestMessage ->
+                    _chats.value = _chats.value
+                        .map { chat ->
+                            if (chat.id == chatId) {
+                                chat.copy(lastMessage = latestMessage.text, time = latestMessage.time, unreadCount = 0)
+                            } else {
+                                chat
+                            }
+                        }
+                        .sortedByDescending { it.id == chatId }
+                }
+                _messageError.value = null
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                _messageError.value = error.message
+            }
+        }
+        messageListeners[chatId] = listener
+        messagesReference.addValueEventListener(listener)
+    }
+
+    fun stopListeningToMessages(chatId: String) {
+        val listener = messageListeners.remove(chatId) ?: return
+        database.child("chats").child(chatId).child("messages").removeEventListener(listener)
     }
 
     fun startNewChat(): String {
         val id = "chat-${UUID.randomUUID()}"
         val name = "New friend ${_chats.value.size + 1}"
         _chats.value = listOf(ChatPreview(id, name, "Start a conversation", now())) + _chats.value
-        _messages.value = _messages.value + (id to emptyList())
         return id
     }
 
     fun sendMessage(chatId: String, text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        val userId = auth.currentUser?.uid
+        if (userId == null) {
+            _messageError.value = "Log in before sending a message."
+            return
+        }
 
-        val message = ChatMessage(UUID.randomUUID().toString(), trimmed, now(), fromMe = true)
-        _messages.value = _messages.value + (chatId to (_messages.value[chatId].orEmpty() + message))
-        _chats.value = _chats.value
-            .map { chat ->
-                if (chat.id == chatId) chat.copy(lastMessage = trimmed, time = message.time, unreadCount = 0) else chat
+        _messageError.value = null
+        database.child("chats").child(chatId).child("messages").push()
+            .setValue(
+                mapOf(
+                    "text" to trimmed,
+                    "senderId" to userId,
+                    "timestamp" to ServerValue.TIMESTAMP
+                )
+            )
+            .addOnFailureListener { error ->
+                _messageError.value = error.localizedMessage ?: "Unable to send message."
             }
-            .sortedByDescending { it.time == message.time && it.id == chatId }
     }
+
+    override fun onCleared() {
+        auth.removeAuthStateListener(authStateListener)
+        messageListeners.keys.toList().forEach(::stopListeningToMessages)
+    }
+
+    private fun displayName(user: com.google.firebase.auth.FirebaseUser): String =
+        user.displayName ?: user.email?.substringBefore("@").orEmpty()
 
     private fun now(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 }

@@ -23,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,10 +40,16 @@ import androidx.compose.ui.unit.dp
 fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
     val chats by viewModel.chats.collectAsState()
     val allMessages by viewModel.messages.collectAsState()
+    val messageError by viewModel.messageError.collectAsState()
     val chat = chats.firstOrNull { it.id == chatId }
     val messages = allMessages[chatId].orEmpty()
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    DisposableEffect(chatId) {
+        viewModel.listenToMessages(chatId)
+        onDispose { viewModel.stopListeningToMessages(chatId) }
+    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
@@ -100,6 +107,15 @@ fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (messageError != null) {
+                item {
+                    Text(
+                        messageError.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
             items(messages, key = { it.id }) { message ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),

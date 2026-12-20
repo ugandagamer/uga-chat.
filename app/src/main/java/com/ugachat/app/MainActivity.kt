@@ -6,6 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -31,11 +34,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun UgaChatApp(chatViewModel: ChatViewModel = viewModel()) {
     val navController = rememberNavController()
+    val startDestination = remember(chatViewModel) {
+        if (chatViewModel.isAuthenticated.value) "chats" else "auth"
+    }
 
-    NavHost(navController = navController, startDestination = "auth") {
+    NavHost(navController = navController, startDestination = startDestination) {
         composable("auth") {
-            AuthScreen { name ->
-                chatViewModel.signIn(name)
+            AuthScreen(chatViewModel) {
                 navController.navigate("chats") {
                     popUpTo("auth") { inclusive = true }
                 }
