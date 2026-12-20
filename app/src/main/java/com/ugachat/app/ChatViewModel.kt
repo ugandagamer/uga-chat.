@@ -9,6 +9,7 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,12 @@ data class ChatPreview(
     val lastMessage: String,
     val time: String,
     val unreadCount: Int = 0
+)
+
+data class ChatContact(
+    val id: String,
+    val displayName: String,
+    val photoUrl: String
 )
 
 data class ChatMessage(
@@ -56,11 +63,20 @@ class ChatViewModel : ViewModel() {
     val isAuthenticating: StateFlow<Boolean> = _isAuthenticating.asStateFlow()
     private val _messageError = MutableStateFlow<String?>(null)
     val messageError: StateFlow<String?> = _messageError.asStateFlow()
+    private val _notificationError = MutableStateFlow<String?>(null)
+    val notificationError: StateFlow<String?> = _notificationError.asStateFlow()
+    private val _contacts = MutableStateFlow<List<ChatContact>>(emptyList())
+    val contacts: StateFlow<List<ChatContact>> = _contacts.asStateFlow()
+    private val _isLoadingContacts = MutableStateFlow(false)
+    val isLoadingContacts: StateFlow<Boolean> = _isLoadingContacts.asStateFlow()
+    private val _contactError = MutableStateFlow<String?>(null)
+    val contactError: StateFlow<String?> = _contactError.asStateFlow()
 
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         _isAuthenticated.value = user != null
         _currentUser.value = user?.let(::displayName).orEmpty()
+        user?.let { syncFcmToken(it.uid) }
     }
 
     init {
@@ -145,6 +161,12 @@ class ChatViewModel : ViewModel() {
     }
 
     fun logout() {
+        val userId = auth.currentUser?.uid
+        if (userId != null) {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                database.child("fcmTokens").child(userId).child(fcmTokenKey(token)).removeValue()
+            }
+        }
         auth.signOut()
     }
 
@@ -224,11 +246,55 @@ class ChatViewModel : ViewModel() {
         database.child("chats").child(chatId).child("messages").removeEventListener(listener)
     }
 
-    fun startNewChat(): String {
-        val id = "chat-${UUID.randomUUID()}"
-        val name = "New friend ${_chats.value.size + 1}"
-        _chats.value = listOf(ChatPreview(id, name, "Start a conversation", now())) + _chats.value
-        return id
+    fun loadContacts() {
+        val currentUserId = auth.currentUser?.uid ?: return
+        _isLoadingContacts.value = true
+        _contactError.value = null
+        database.child("users").get()
+            .addOnSuccessListener { snapshot ->
+                _contacts.value = snapshot.children.mapNotNull { user ->
+                    val userId = user.key ?: return@mapNotNull null
+                    if (userId == currentUserId) return@mapNotNull null
+                    val name = user.child("displayName").getValue(String::class.java)
+                        ?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                    ChatContact(
+                        id = userId,
+                        displayName = name,
+                        photoUrl = user.child("photoUrl").getValue(String::class.java).orEmpty()
+                    )
+                }.sortedBy(ChatContact::displayName)
+                _isLoadingContacts.value = false
+            }
+            .addOnFailureListener { error ->
+                _isLoadingContacts.value = false
+                _contactError.value = error.localizedMessage ?: "Unable to load contacts."
+            }
+    }
+
+    fun startNewChat(contact: ChatContact, onReady: (String) -> Unit) {
+        val userId = auth.currentUser?.uid
+        if (userId == null) {
+            _contactError.value = "Log in before starting a chat."
+            return
+        }
+        if (contact.id == userId) {
+            _contactError.value = "You cannot start a chat with yourself."
+            return
+        }
+
+        _contactError.value = null
+        val participants = listOf(userId, contact.id).sorted()
+        val chatId = UUID.nameUUIDFromBytes(participants.joinToString(":").toByteArray()).toString()
+        database.child("chats").child(chatId).child("participants")
+            .updateChildren(participants.associateWith { true })
+            .addOnSuccessListener {
+                val preview = ChatPreview(chatId, contact.displayName, "Start a conversation", now())
+                _chats.value = listOf(preview) + _chats.value.filterNot { it.id == chatId }
+                onReady(chatId)
+            }
+            .addOnFailureListener { error ->
+                _contactError.value = error.localizedMessage ?: "Unable to start chat."
+            }
     }
 
     fun sendMessage(chatId: String, text: String) {
@@ -298,6 +364,21 @@ class ChatViewModel : ViewModel() {
 
     private fun displayName(user: com.google.firebase.auth.FirebaseUser): String =
         user.displayName ?: user.email?.substringBefore("@").orEmpty()
+
+    private fun syncFcmToken(userId: String) {
+        FirebaseMessaging.getInstance().token
+            .addOnSuccessListener { token ->
+                database.child("fcmTokens").child(userId)
+                    .child(fcmTokenKey(token)).setValue(token)
+                    .addOnSuccessListener { _notificationError.value = null }
+                    .addOnFailureListener { error ->
+                        _notificationError.value = error.localizedMessage ?: "Unable to register this device for notifications."
+                    }
+            }
+            .addOnFailureListener { error ->
+                _notificationError.value = error.localizedMessage ?: "Unable to get this device's notification token."
+            }
+    }
 
     private fun loadUserName(userId: String) {
         if (!requestedUserNames.add(userId)) return
