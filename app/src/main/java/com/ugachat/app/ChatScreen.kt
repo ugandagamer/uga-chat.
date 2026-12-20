@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 
@@ -128,7 +129,19 @@ fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                        Text(message.time, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.End))
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(message.time, style = MaterialTheme.typography.labelSmall)
+                            if (message.fromMe) {
+                                Text(
+                                    " ✓✓",
+                                    color = if (message.isRead) Color(0xFF2196F3) else Color.Gray,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
                     }
                 }
             }
