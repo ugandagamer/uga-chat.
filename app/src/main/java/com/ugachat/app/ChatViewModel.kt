@@ -30,7 +30,8 @@ data class ChatMessage(
     val senderId: String,
     val timestamp: Long,
     val fromMe: Boolean,
-    val isRead: Boolean
+    val isRead: Boolean,
+    val senderName: String = ""
 ) {
     val time: String
         get() = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
@@ -74,6 +75,8 @@ class ChatViewModel : ViewModel() {
     val messages: StateFlow<Map<String, List<ChatMessage>>> = _messages.asStateFlow()
 
     private val messageListeners = mutableMapOf<String, ValueEventListener>()
+    private val userNames = mutableMapOf<String, String>()
+    private val requestedUserNames = mutableSetOf<String>()
 
     fun signIn(email: String, password: String, onSuccess: () -> Unit) {
         _authError.value = null
@@ -103,19 +106,31 @@ class ChatViewModel : ViewModel() {
                 val profile = UserProfileChangeRequest.Builder()
                     .setDisplayName(name)
                     .build()
-                task.result.user?.updateProfile(profile)
-                    ?.addOnCompleteListener { profileTask ->
-                        _isAuthenticating.value = false
-                        _currentUser.value = name
-                        if (!profileTask.isSuccessful) {
-                            _authError.value = profileTask.exception?.localizedMessage
-                                ?: "Account created, but the profile name could not be saved."
-                        }
-                        onSuccess()
-                    } ?: run {
+                val user = task.result.user
+                if (user == null) {
                     _isAuthenticating.value = false
                     _authError.value = "Account created, but the user profile is unavailable."
                     onSuccess()
+                    return@addOnCompleteListener
+                }
+                user.updateProfile(profile).addOnCompleteListener { profileTask ->
+                    database.child("users").child(user.uid).setValue(
+                        mapOf(
+                            "displayName" to name,
+                            "photoUrl" to (user.photoUrl?.toString() ?: "")
+                        )
+                    ).addOnCompleteListener { userRecordTask ->
+                        _isAuthenticating.value = false
+                        _currentUser.value = name
+                        _authError.value = when {
+                            !profileTask.isSuccessful -> profileTask.exception?.localizedMessage
+                                ?: "Account created, but the profile name could not be saved."
+                            !userRecordTask.isSuccessful -> userRecordTask.exception?.localizedMessage
+                                ?: "Account created, but the user record could not be saved."
+                            else -> null
+                        }
+                        onSuccess()
+                    }
                 }
             }
     }
@@ -146,9 +161,15 @@ class ChatViewModel : ViewModel() {
                         senderId = senderId,
                         timestamp = timestamp,
                         fromMe = senderId == userId,
-                        isRead = isRead
+                        isRead = isRead,
+                        senderName = userNames[senderId].orEmpty()
                     )
                 }.sortedBy(ChatMessage::timestamp)
+                chatMessages.asSequence()
+                    .filterNot(ChatMessage::fromMe)
+                    .map(ChatMessage::senderId)
+                    .distinct()
+                    .forEach(::loadUserName)
                 if (userId != null) {
                     snapshot.children.forEach { message ->
                         val senderId = message.child("senderId").getValue(String::class.java)
@@ -229,6 +250,26 @@ class ChatViewModel : ViewModel() {
 
     private fun displayName(user: com.google.firebase.auth.FirebaseUser): String =
         user.displayName ?: user.email?.substringBefore("@").orEmpty()
+
+    private fun loadUserName(userId: String) {
+        if (!requestedUserNames.add(userId)) return
+        database.child("users").child(userId).child("displayName").get()
+            .addOnSuccessListener { snapshot ->
+                val name = snapshot.getValue(String::class.java)
+                if (name != null) {
+                    userNames[userId] = name
+                    _messages.value = _messages.value.mapValues { (_, messages) ->
+                        messages.map { message ->
+                            if (message.senderId == userId) message.copy(senderName = name) else message
+                        }
+                    }
+                }
+            }
+            .addOnFailureListener { error ->
+                requestedUserNames.remove(userId)
+                _messageError.value = error.localizedMessage ?: "Unable to load sender profile."
+            }
+    }
 
     private fun now(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 }
