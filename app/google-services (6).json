@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "262174239508",
+    "firebase_url": "https://ugachat-5c5bf-default-rtdb.firebaseio.com",
+    "project_id": "ugachat-5c5bf",
+    "storage_bucket": "ugachat-5c5bf.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:262174239508:android:a61126a3a93dca42d7b001",
+        "android_client_info": {
+          "package_name": "com.ugachat.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjKLBVYqwLgt-CTUB5pz7LOsCI6XqFHTE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
