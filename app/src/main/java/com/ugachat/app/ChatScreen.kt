@@ -1,5 +1,9 @@
 package com.ugachat.app
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,8 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -34,8 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.google.firebase.storage.FirebaseStorage
 
 @Composable
 fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
@@ -46,6 +56,9 @@ fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
     val messages = allMessages[chatId].orEmpty()
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let { viewModel.sendImage(chatId, it) }
+    }
 
     DisposableEffect(chatId) {
         viewModel.listenToMessages(chatId)
@@ -75,6 +88,7 @@ fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Photo") }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
@@ -135,7 +149,11 @@ fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                        if (message.imageUrl != null) {
+                            ChatImage(message.imageUrl)
+                        } else {
+                            Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                        }
                         Row(
                             modifier = Modifier.align(Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
@@ -153,6 +171,36 @@ fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChatImage(imageUrl: String) {
+    var bitmap by remember(imageUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var failed by remember(imageUrl) { mutableStateOf(false) }
+
+    LaunchedEffect(imageUrl) {
+        FirebaseStorage.getInstance().getReferenceFromUrl(imageUrl)
+            .getBytes(10L * 1024L * 1024L)
+            .addOnSuccessListener { bytes ->
+                bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                failed = bitmap == null
+            }
+            .addOnFailureListener {
+                failed = true
+            }
+    }
+
+    val loadedBitmap = bitmap
+    when {
+        loadedBitmap != null -> Image(
+            bitmap = loadedBitmap.asImageBitmap(),
+            contentDescription = "Image message",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.width(220.dp).height(180.dp).clip(RoundedCornerShape(12.dp))
+        )
+        failed -> Text("Unable to load image", color = MaterialTheme.colorScheme.error)
+        else -> CircularProgressIndicator(modifier = Modifier.size(32.dp))
     }
 }
 

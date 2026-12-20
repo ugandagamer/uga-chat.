@@ -1,5 +1,6 @@
 package com.ugachat.app
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
@@ -8,6 +9,8 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +34,8 @@ data class ChatMessage(
     val timestamp: Long,
     val fromMe: Boolean,
     val isRead: Boolean,
-    val senderName: String = ""
+    val senderName: String = "",
+    val imageUrl: String? = null
 ) {
     val time: String
         get() = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
@@ -40,6 +44,7 @@ data class ChatMessage(
 class ChatViewModel : ViewModel() {
     private val auth = FirebaseAuth.getInstance()
     private val database = FirebaseDatabase.getInstance().reference
+    private val storage = FirebaseStorage.getInstance().reference
 
     private val _currentUser = MutableStateFlow(auth.currentUser?.let(::displayName).orEmpty())
     val currentUser: StateFlow<String> = _currentUser.asStateFlow()
@@ -151,7 +156,9 @@ class ChatViewModel : ViewModel() {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val userId = auth.currentUser?.uid
                 val chatMessages = snapshot.children.mapNotNull { message ->
-                    val text = message.child("text").getValue(String::class.java) ?: return@mapNotNull null
+                    val imageUrl = message.child("imageUrl").getValue(String::class.java)
+                    val text = message.child("text").getValue(String::class.java)
+                        ?: if (imageUrl != null) "" else return@mapNotNull null
                     val senderId = message.child("senderId").getValue(String::class.java) ?: return@mapNotNull null
                     val timestamp = message.child("timestamp").getValue(Long::class.java) ?: 0L
                     val isRead = message.child("read").getValue(Boolean::class.java) ?: false
@@ -162,7 +169,8 @@ class ChatViewModel : ViewModel() {
                         timestamp = timestamp,
                         fromMe = senderId == userId,
                         isRead = isRead,
-                        senderName = userNames[senderId].orEmpty()
+                        senderName = userNames[senderId].orEmpty(),
+                        imageUrl = imageUrl
                     )
                 }.sortedBy(ChatMessage::timestamp)
                 chatMessages.asSequence()
@@ -189,7 +197,11 @@ class ChatViewModel : ViewModel() {
                     _chats.value = _chats.value
                         .map { chat ->
                             if (chat.id == chatId) {
-                                chat.copy(lastMessage = latestMessage.text, time = latestMessage.time, unreadCount = 0)
+                                chat.copy(
+                                    lastMessage = if (latestMessage.imageUrl != null) "Photo" else latestMessage.text,
+                                    time = latestMessage.time,
+                                    unreadCount = 0
+                                )
                             } else {
                                 chat
                             }
@@ -240,6 +252,42 @@ class ChatViewModel : ViewModel() {
             )
             .addOnFailureListener { error ->
                 _messageError.value = error.localizedMessage ?: "Unable to send message."
+            }
+    }
+
+    fun sendImage(chatId: String, imageUri: Uri) {
+        val userId = auth.currentUser?.uid
+        if (userId == null) {
+            _messageError.value = "Log in before sending an image."
+            return
+        }
+
+        _messageError.value = null
+        val imageReference = storage.child("chat-images").child(chatId).child("${UUID.randomUUID()}")
+        val metadata = StorageMetadata.Builder().setContentType("image/*").build()
+        imageReference.putFile(imageUri, metadata)
+            .continueWithTask { uploadTask ->
+                if (!uploadTask.isSuccessful) {
+                    throw uploadTask.exception ?: IllegalStateException("Unable to upload image.")
+                }
+                imageReference.downloadUrl
+            }
+            .addOnSuccessListener { downloadUrl ->
+                database.child("chats").child(chatId).child("messages").push()
+                    .setValue(
+                        mapOf(
+                            "imageUrl" to downloadUrl.toString(),
+                            "senderId" to userId,
+                            "timestamp" to ServerValue.TIMESTAMP,
+                            "read" to false
+                        )
+                    )
+                    .addOnFailureListener { error ->
+                        _messageError.value = error.localizedMessage ?: "Unable to send image."
+                    }
+            }
+            .addOnFailureListener { error ->
+                _messageError.value = error.localizedMessage ?: "Unable to upload image."
             }
     }
 
