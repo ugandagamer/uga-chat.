@@ -128,6 +128,13 @@ fun ChatScreen(chatId: String, viewModel: ChatViewModel, onBack: () -> Unit) {
                             .background(if (message.fromMe) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surface)
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
+                        if (!message.fromMe) {
+                            Text(
+                                message.senderName.ifBlank { "Unknown user" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Text(message.text, style = MaterialTheme.typography.bodyLarge)
                         Row(
                             modifier = Modifier.align(Alignment.End),
